@@ -1,0 +1,13 @@
+venv/
+__pycache__/
+*.pyc
+test.csv
+test_system.json
+# generated outputs and the LaTeX report are not tracked
+generated/
+report/
+*.aux
+*.log
+*.bbl
+*.blg
+*.out

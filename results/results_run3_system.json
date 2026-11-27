@@ -1,0 +1,11 @@
+{
+  "platform": "Windows-11-10.0.26100-SP0",
+  "cpu": "AMD64 Family 21 Model 101 Stepping 1, AuthenticAMD",
+  "logical_cpus": 4,
+  "cpu_flags": [],
+  "python": "3.15.2",
+  "cryptography": "50.0.2",
+  "pycryptodome": "4.6.0",
+  "openssl": "OpenSSL 4.0.3 29 Sep 2026",
+  "OPENSSL_ia32cap": null
+}
