@@ -1,5 +1,8 @@
 # Benchmarking cryptographic primitives: security and performance trade-offs
 
+[![Tests](https://github.com/ambani-elphas/crypto-primitives-benchmark/actions/workflows/tests.yml/badge.svg)](https://github.com/ambani-elphas/crypto-primitives-benchmark/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A self-checking Python benchmark that times AES-GCM, ChaCha20-Poly1305, SHA-256, SHA3-256,
 RSA-PSS (2048/3072/4096) and ECDSA (P-256/P-384) through two libraries (`cryptography`,
 which uses OpenSSL, and PyCryptodome) across payloads from 64 B to 16 MiB.
@@ -12,6 +15,8 @@ which uses OpenSSL, and PyCryptodome) across payloads from 64 B to 16 MiB.
 | `src/lazy_keygen_probe.py` | Shows PyCryptodome ECC key generation is understated unless the public key is forced |
 | `src/aggregate.py` | Merges replicate runs |
 | `src/make_report_assets.py` | Merges replicates and writes tables, figures and quoted ratios |
+| `tests/` | pytest suite: known-answer vectors, harness unit tests, and checks that the committed results reproduce the numbers below |
+| `.github/workflows/tests.yml` | Runs the tests on Ubuntu with Python 3.12, 3.13 and 3.14 |
 | `docs/` | Figures shown in this README |
 | `results/` | Raw CSV and system-info JSON from the three default runs, three AES-NI/PCLMULQDQ-masked runs and the probes |
 
@@ -71,30 +76,86 @@ Signing and verification latency by scheme (log scale, NIST strength in parenthe
 ![Signature latency](docs/fig_sig.png)
 
 ## Setup
+Python 3.12 or newer.
 ```
 pip install -r requirements.txt
 ```
 
-## Reproduce (PowerShell)
+## Tests
 ```
-cd results
+pip install -r requirements-dev.txt
+pytest
+```
+The suite runs in a few seconds and checks four things:
+
+- **Correctness.** SHA-256 and SHA3-256 match the FIPS examples, AES-GCM matches the published GCM test cases, both libraries produce identical ciphertexts, and a flipped ciphertext bit is rejected. A benchmark of a broken primitive is worthless, so this runs before any timing is trusted.
+- **Harness.** The median, quartile, batching and throughput arithmetic in `benchmark_v2.py` and the replicate merge in `aggregate.py`.
+- **Reproducibility.** `make_report_assets.py` is run on the committed `results/` and every ratio in the summary below (1.3x, 3.8x, 92x, 5.4x, 7.1x, the spread figures) must come out the same.
+- **End to end.** A `--quick` run completes and writes a complete CSV and system file.
+
+CI runs the same suite on every push and pull request, and uploads a quick Linux benchmark run as the `quick-run-linux` artifact.
+
+## Reproduce
+Run in an empty folder: the scripts write to the current directory and `mask_probe.csv` is appended to, not replaced. Use the same machine for every run and close other programs.
+
+### Linux / macOS (bash)
+```
+mkdir myrun && cd myrun
 # three default runs
-1..3 | ForEach-Object { python ..\src\benchmark_v2.py --out results_run$_.csv }
+for i in 1 2 3; do python ../src/benchmark_v2.py --out results_run$i.csv; done
 # three runs with AES-NI and PCLMULQDQ masked (x86-64 only)
+for i in 1 2 3; do OPENSSL_ia32cap='~0x200000200000000' python ../src/benchmark_v2.py --no-pycryptodome --out results_noaesni_run$i.csv; done
+python ../src/lazy_keygen_probe.py
+# feature-mask probe, three repetitions
+for i in 1 2 3; do
+  for m in "default:" "no-AESNI:~0x200000000000000" "no-PCLMUL:~0x200000000" \
+           "no-AESNI+PCLMUL:~0x200000200000000" "no-SHA-NI::~0x20000000"; do
+    label="${m%%:*}"; cap="${m#*:}"
+    if [ -n "$cap" ]; then OPENSSL_ia32cap="$cap" python ../src/mask_probe.py "$label" x mask_probe.csv
+    else python ../src/mask_probe.py "$label" x mask_probe.csv; fi
+  done
+done
+# merge replicates, write tables, figures and ratios into generated/
+python ../src/make_report_assets.py
+```
+
+### Windows (PowerShell)
+```
+mkdir myrun; cd myrun
+1..3 | ForEach-Object { python ..\src\benchmark_v2.py --out results_run$_.csv }
 1..3 | ForEach-Object { $env:OPENSSL_ia32cap='~0x200000200000000'; python ..\src\benchmark_v2.py --no-pycryptodome --out results_noaesni_run$_.csv }
 Remove-Item Env:OPENSSL_ia32cap
 python ..\src\lazy_keygen_probe.py
-# feature-mask probe, three repetitions
 $masks = @(@("default",""),@("no-AESNI","~0x200000000000000"),@("no-PCLMUL","~0x200000000"),@("no-AESNI+PCLMUL","~0x200000200000000"),@("no-SHA-NI",":~0x20000000"))
 1..3 | ForEach-Object { foreach ($m in $masks) { if ($m[1]) { $env:OPENSSL_ia32cap=$m[1] } else { Remove-Item Env:OPENSSL_ia32cap -ErrorAction SilentlyContinue }; python ..\src\mask_probe.py $m[0] x mask_probe.csv } }
 Remove-Item Env:OPENSSL_ia32cap -ErrorAction SilentlyContinue
-# merge replicates, write tables, figures and ratios into results\generated\
 python ..\src\make_report_assets.py
 ```
-On Linux/macOS use `OPENSSL_ia32cap='...' python ...` instead of `$env:`. A quick smoke test is `python src/benchmark_v2.py --quick --out test.csv`.
+For a quick check use `python src/benchmark_v2.py --quick --out test.csv`. `OPENSSL_ia32cap` masks have no effect on ARM CPUs, including Apple silicon.
 
-## Notes and caveats
-- Timing is wall-clock Python; interpreter overhead dominates small payloads.
-- The AEAD loop reuses a nonce for timing only. Never do this in real encryption.
-- Replicate spread is reported with every comparison; ratios near it should not be trusted.
-- CPU feature masks only affect features the CPU has. Windows exposed no CPU flags, so feature support is inferred.
+## Threats to validity
+What could make these numbers wrong or not apply to you:
+
+**Measurement (internal validity)**
+- Timing is wall-clock Python. Interpreter and call overhead dominate small payloads, so the 64 B and 1 KiB rows measure the bindings as much as the cipher.
+- Frequency scaling, thermal throttling and background processes on a desktop Windows machine add noise. The three replicates show it: bulk AEAD spread reaches 49% and key generation 96%. No ratio inside its spread is claimed as a difference (AES-128 vs AES-256 is the example).
+- Three replicate runs is a small sample. Ranges are reported, not confidence intervals or significance tests.
+- Key generation time is random by nature (prime search for RSA), so its medians are the least stable numbers here.
+
+**What is being measured (construct validity)**
+- The library comparison is not quite like for like. The `cryptography` loop reuses one AEAD object; PyCryptodome needs a new cipher object per message, and that setup cost is included. This matters at small payloads and hardly at all at 1 MiB.
+- Signature sizes differ by encoding: OpenSSL returns DER-encoded ECDSA signatures (about 71 B for P-256) and PyCryptodome raw `r||s` (64 B). Both are reported.
+- PyCryptodome computes ECC public keys lazily, which would understate key generation 2.9x (P-256) to 4.7x (P-384). The harness forces the public key; `lazy_keygen_probe.py` measures the effect.
+- PyCryptodome RSA key generation is only timed at 2048 bits; larger keys are imported for sign/verify timing.
+- Windows did not expose CPU flags, so which hardware features the CPU has is inferred from the masking results, not read directly.
+- The AEAD loop reuses a nonce. That is fine for timing and never acceptable in real encryption.
+
+**Generalisation (external validity)**
+- All results come from one machine: a 4-thread AMD Family 21 (Excavator-era) CPU. Newer x86 CPUs with VAES, AVX-512 or SHA extensions, and ARM CPUs, will rank primitives differently. The AES-NI finding in particular says more about what happens without hardware AES than about any specific modern chip.
+- Library versions matter: an OpenSSL or PyCryptodome release can change a ratio more than any effect measured here. Versions are saved in every `*_system.json`.
+- Python-level timings include binding overhead that a C or Rust program would not pay.
+
+The safest takeaways are the large, consistent effects: hardware AES support, ECDSA vs RSA signing cost, and OpenSSL vs PyCryptodome for ChaCha20, SHA-256 and P-256. Rerun on your own hardware before relying on the smaller ones.
+
+## License
+[MIT](LICENSE)

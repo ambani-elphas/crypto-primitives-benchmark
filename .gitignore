@@ -11,3 +11,7 @@ report/
 *.bbl
 *.blg
 *.out
+test-results.xml
+smoke.csv
+smoke_system.json
+.pytest_cache/
