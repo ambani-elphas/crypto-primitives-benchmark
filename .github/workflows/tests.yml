@@ -39,6 +39,10 @@ jobs:
         if: matrix.python-version == '3.13'
         run: python src/benchmark_v2.py --quick --out smoke.csv
 
+      - name: Quick password-hashing run
+        if: matrix.python-version == '3.13'
+        run: python src/password_hash_bench.py --quick --out ph_quick.csv
+
       - name: Upload quick-run results
         if: matrix.python-version == '3.13'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -47,4 +51,6 @@ jobs:
           path: |
             smoke.csv
             smoke_system.json
+            ph_quick.csv
+            ph_quick_system.json
             test-results.xml
