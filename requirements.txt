@@ -2,3 +2,5 @@ cryptography
 pycryptodome
 pandas
 matplotlib
+bcrypt
+argon2-cffi
