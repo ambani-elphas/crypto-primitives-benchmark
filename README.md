@@ -15,6 +15,9 @@ which uses OpenSSL, and PyCryptodome) across payloads from 64 B to 16 MiB.
 | `src/lazy_keygen_probe.py` | Shows PyCryptodome ECC key generation is understated unless the public key is forced |
 | `src/aggregate.py` | Merges replicate runs |
 | `src/make_report_assets.py` | Merges replicates and writes tables, figures and quoted ratios |
+| `src/password_hash_bench.py` | Times bcrypt, scrypt, Argon2id and PBKDF2 at OWASP and stronger settings |
+| `src/password_cost.py` | Attacker cost model (GPU speeds and rental prices, with sources) and the password report |
+| `docs/password-hashing.md` | Password hashing cost study and recommendation |
 | `tests/` | pytest suite: known-answer vectors, harness unit tests, and checks that the committed results reproduce the numbers below |
 | `.github/workflows/tests.yml` | Runs the tests on Ubuntu with Python 3.12, 3.13 and 3.14 |
 | `docs/` | Figures shown in this README |
@@ -75,6 +78,22 @@ Signing and verification latency by scheme (log scale, NIST strength in parenthe
 
 ![Signature latency](docs/fig_sig.png)
 
+## Password hashing cost study
+A second study weighs what each password-hashing setting costs the server per login against what it costs an attacker who rents GPUs to crack a stolen database. It covers bcrypt, scrypt, Argon2id and PBKDF2 at the OWASP settings and above. Full write-up: **[docs/password-hashing.md](docs/password-hashing.md)**.
+
+| Setting | Server CPU per login | Attacker $ per 10^9 guesses (median GPU rental) |
+|---|---|---|
+| PBKDF2-SHA256 600k | 107 ms | $9.22 |
+| Argon2id 19 MiB, t=2 (OWASP minimum) | 26 ms | $65 |
+| bcrypt cost 10 | 76 ms | $127 |
+| Argon2id 64 MiB, t=3, p=4 (RFC 9106) | 193 ms | $365 |
+| bcrypt cost 12 | 306 ms | $503 |
+| scrypt N=2^17, r=8 | 361 ms | $830 |
+
+- No setting protects a common password: anything in a top-1M leaked list costs one GPU at most $2.01 and 1.2 hours.
+- Per millisecond of server time, bcrypt, scrypt and Argon2id cost the attacker about the same: one GPU replaces 140-455 server cores. PBKDF2 is 3.5-11x worse.
+- Recommendation: Argon2id at m=64 MiB, t=3, p=4, tuned upward on your own servers, plus a breached-password blocklist, rate limiting and MFA.
+
 ## Setup
 Python 3.12 or newer.
 ```
@@ -92,6 +111,7 @@ The suite runs in a few seconds and checks four things:
 - **Harness.** The median, quartile, batching and throughput arithmetic in `benchmark_v2.py` and the replicate merge in `aggregate.py`.
 - **Reproducibility.** `make_report_assets.py` is run on the committed `results/` and every ratio in the summary below (1.3x, 3.8x, 92x, 5.4x, 7.1x, the spread figures) must come out the same.
 - **End to end.** A `--quick` run completes and writes a complete CSV and system file.
+- **Password study.** Argon2id and scrypt match their RFC test vectors, the cost model's arithmetic is checked, and the committed `results/password_hashing.csv` must reproduce the figures in `docs/password-hashing.md`.
 
 CI runs the same suite on every push and pull request, and uploads a quick Linux benchmark run as the `quick-run-linux` artifact.
 
